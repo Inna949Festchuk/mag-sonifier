@@ -1,0 +1,6 @@
+logs/
+out/
+*.wav
+*.txt
+.git/
+__pycache__/

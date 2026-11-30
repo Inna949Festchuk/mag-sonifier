@@ -1,0 +1,8 @@
+services:
+  worker:
+    environment:
+      PULSE_SERVER: "unix:/run/user/1000/pulse/native"
+      XDG_RUNTIME_DIR: "/run/user/1000"
+    volumes:
+      - ./asoundrc.pulse:/etc/asound.conf:ro
+      - /run/user/1000/pulse:/run/user/1000/pulse
