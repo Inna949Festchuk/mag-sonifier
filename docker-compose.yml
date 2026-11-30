@@ -6,7 +6,7 @@ services:
     container_name: mag-redis
     command: ["redis-server", "--save", "", "--appendonly", "no"]
     ports:
-      - "127.0.0.1:6379:6379"     # ваш COM-скрипт на хосте пишет сюда
+      - "127.0.0.1:6380:6379"     # ваш COM-скрипт на хосте пишет сюда (6379 занят dev-стёк festchuk; внутри сети compose — redis:6379)
     restart: unless-stopped
     stop_grace_period: 3s
     healthcheck:
@@ -15,20 +15,20 @@ services:
       timeout: 3s
       retries: 5
 
-    worker:
-      build:
-        context: .
-        args:
-          AUDIO_GID: "${AUDIO_GID:-29}"
-      env_file: .env                      # ← все настройки из .env
-      environment:
-        REDIS_HOST: redis                 # явное переопределение для сети compose
-      devices:
-        - "/dev/snd:/dev/snd"
-      group_add:
-        - "${AUDIO_GID:-29}"
-      volumes:
-        - ./logs:/logs:ro
-        - ./out:/out
-      stop_grace_period: 8s
-      restart: unless-stopped
+  worker:
+    build:
+      context: .
+      args:
+        AUDIO_GID: "${AUDIO_GID:-29}"
+    env_file: .env                      # ← все настройки из .env
+    environment:
+      REDIS_HOST: redis                 # явное переопределение для сети compose
+    devices:
+      - "/dev/snd:/dev/snd"
+    group_add:
+      - "${AUDIO_GID:-29}"
+    volumes:
+      - ./logs:/logs:ro
+      - ./out:/out
+    stop_grace_period: 8s
+    restart: unless-stopped

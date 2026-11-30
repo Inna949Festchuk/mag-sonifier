@@ -1,4 +1,4 @@
-`/home/konstantin/mag-sonifier/README.md`
+`/home/mygis/Документы/mag-sonifier/README.md`
 
 ---
 
@@ -44,9 +44,16 @@ mag-sonifier/
 ├── .env                       # локальные настройки (не в git)
 ├── .env.example
 ├── .dockerignore
-├── logs/                      # ваши .txt (монтируется read-only)
+├── .gitignore
+├── README.md                  # этот файл
+├── QWEN.md                    # контекст проекта для ИИ-агента
+├── PLAN.md                    # план работ по этому хосту
+├── logs/                      # логи регистратора .txt (монтируется read-only)
 └── out/                       # сюда пишутся WAV
 ```
+
+В `logs/` лежат пять демо-логов `20260304_204*.txt` — 2989 строк с `ID == 222`
+в темпе ~10 Гц; из них же собирается `make wav`.
 
 ## Требования
 
@@ -62,8 +69,8 @@ mag-sonifier/
 ### 1. Каталог и файлы
 
 ```bash
-mkdir -p /home/konstantin/mag-sonifier/{logs,out}
-cd /home/konstantin/mag-sonifier
+mkdir -p "/home/mygis/Документы/mag-sonifier"/{logs,out}
+cd "/home/mygis/Документы/mag-sonifier"
 # положить сюда Dockerfile, mag_sonifier.py, docker-compose.yml, Makefile, requirements.txt
 cp /path/to/20260304_204*.txt logs/
 ```
@@ -80,7 +87,9 @@ getent group audio | cut -d: -f3      # обычно 29 (Debian/Ubuntu), 63 на
 cat > .env <<'EOF'
 # ─── доступ к звуку ───────────────────────────────────────────
 AUDIO_GID=29            # GID группы audio с хоста: getent group audio | cut -d: -f3
-SD_DEVICE=              # пусто = устройство по умолчанию; иначе индекс или подстрока имени
+# пусто = устройство по умолчанию; иначе индекс или подстрока имени.
+# Комментарий обязан быть отдельной строкой: compose не отрезает «#» от пустого значения.
+SD_DEVICE=
 
 # ─── Redis ────────────────────────────────────────────────────
 REDIS_HOST=redis        # 'redis' = сервис compose; 'host.docker.internal' = Redis на хосте
@@ -157,28 +166,36 @@ docker compose up -d
 docker compose logs -f worker
 ```
 
-В логе должно появиться:
+В логе сразу после запуска — две строки:
 
 ```
-18:45:00 воркер запущен: mag:grad:queue -> 44100 Гц, F0=400.0 Гц, ФНЧ 1.0 Гц
-18:45:00 калибровка фона 18.0 с — идите по чистому участку
-18:45:23 σ=10.4  порог вкл 42 / выкл 26
+00:03:23 воркер запущен: mag:grad:queue -> 44100 Гц, F0=400.0 Гц, ФНЧ 1.0 Гц
+00:03:23 калибровка фона 18.0 с — идите по чистому участку
 ```
 
-После двойного «бип-бип» (660 → 880 Гц) прибор готов.
+Звук приглушён, идёт замер фона. Окно калибровки (прогрев 5 с + замер 18 с) отсчитывается от первого принятого отсчёта, поэтому `σ=… порог …` появляется через 23 с после начала данных — сколько бы воркер до этого ни простоял без отсчётов. Перекалибровка в ходе работы:
+
+```
+00:09:23 калибровка фона 18.0 с — идите по чистому участку
+00:09:46 σ=13.8  порог вкл 55 / выкл 35
+```
+
+По команде прибор подтверждает старт замера одиночным бипом 330 Гц (при старте воркера — только строка в логе, без бипа), а окончание замера в обоих случаях — двойным «бип-бип» (660 → 880 Гц): после него прибор готов.
 
 ---
 
 ## Быстрый старт (5 команд)
 
 ```bash
-cd /home/konstantin/mag-sonifier
+cd "/home/mygis/Документы/mag-sonifier"
 echo "AUDIO_GID=$(getent group audio | cut -d: -f3)" > .env   # + остальные строки выше
 docker compose up -d --build
 docker compose logs -f worker
 docker compose exec redis redis-cli RPUSH mag:control recalibrate
 docker compose stop worker
 ```
+
+На хосте с PipeWire/PulseAudio (этот хост) каждая `docker compose …` выполняется с парой `-f docker-compose.yml -f docker-compose.pulse.yml`; цели `Makefile` добавляют эту пару по умолчанию (см. «Короткие команды (Makefile)»).
 
 ---
 
@@ -193,15 +210,17 @@ docker compose run --rm worker sh -c \
   'python mag_sonifier.py replay /logs/*.txt -o /out/replay.wav'
 ```
 
-Ориентиры, полученные на файлах `20260304_204*.txt`:
+Ориентиры, полученные на файлах `20260304_204*.txt` (2989 записей `ID == 222`, `alarm` не исключались):
 
 | \|f3\| перцентиль | 50 % | 75 % | 90 % | 95 % | 99 % | max |
 |---|---|---|---|---|---|---|
-| значение | 27.6 | 78.4 | 202 | 835 | 4594 | 12 834 |
+| значение | 27.8 | 68.1 | 296 | 1062 | 3827 | 12 834 |
+
+Доля отсчётов, у которых `|f3|` выше порога — грубая прикидка без учёта гистерезиса 4σ/2.5σ:
 
 | порог | 30 | 60 | 80 | 120 | 200 |
 |---|---|---|---|---|---|
-| звук активен | 47.8 % | 30.8 % | 23.8 % | 16.0 % | 10.7 % |
+| отсчётов выше | 47.8 % | 28.3 % | 21.8 % | 15.8 % | 12.2 % |
 
 Практика:
 
@@ -226,11 +245,15 @@ docker compose run --rm worker python mag_sonifier.py devices
 
 Затем в `.env`: `SD_DEVICE=2` (индекс) или `SD_DEVICE=USB` (подстрока имени).
 
-### Хост с PipeWire / PulseAudio
+### Звук на хосте с PipeWire / PulseAudio
 
-Прямой `/dev/snd` не сработает — карту держит звуковой сервер.
+Этот хост: Ubuntu 26.04.1 LTS (GNOME/Wayland), PipeWire 1.6.2, сокет
+`/run/user/1000/pulse/native`. Прямой `/dev/snd` не работает — карту держит
+звуковой сервер, поэтому контейнер идёт в PipeWire по pulse-совместимому сокету.
 
-`asoundrc.pulse`:
+Два файла проекта это обеспечивают:
+
+`asoundrc.pulse` (монтируется в контейнер как `/etc/asound.conf`):
 ```
 pcm.!default { type pulse }
 ctl.!default { type pulse }
@@ -248,12 +271,26 @@ services:
       - /run/user/1000/pulse:/run/user/1000/pulse
 ```
 
-Запуск:
+Запуск и все команды compose — **с парой `-f`**, иначе overlay не применяется:
+
 ```bash
+cd "/home/mygis/Документы/mag-sonifier"
 docker compose -f docker-compose.yml -f docker-compose.pulse.yml up -d
+docker compose -f docker-compose.yml -f docker-compose.pulse.yml logs -f worker
 ```
 
-UID контейнера 1000 совпадает с хостовым — доступ к сокету будет.
+| Действие | Результат |
+|---|---|
+| `… up -d` (с парой `-f`) | подняты `mag-redis` (healthy) и `mag-sonifier-worker-1`; в логе воркера `воркер запущен: mag:grad:queue -> 44100 Гц, F0=400.0 Гц, ФНЧ 1.0 Гц` |
+| `wpctl status` на хосте | в `Audio → Streams` клиент `ALSA plug-in [python3.12]`, порты `output_FL > ALC3204 Analog:playback_FL` и `output_FR > ALC3204 Analog:playback_FR` со статусом `[active]` — звук из контейнера действительно уходит в выход хоста |
+| `… run --rm worker python mag_sonifier.py devices` | список устройств PortAudio; рабочий вывод — помеченная звёздочкой строка `* default, ALSA (32 in, 32 out)` (это ALSA→pulse шим, он же строкой выше как `pulse`). `SD_DEVICE` в `.env` держать пустым: устройство по умолчанию подходит |
+| `… restart worker` | переподключение к сокету PipeWire без пересборки образа |
+| правка `asoundrc.pulse` / `docker-compose.pulse.yml` | `… up -d --force-recreate worker` |
+
+Образ править не нужно: `libportaudio2` + `libasound2` + `libasound2-plugins`
+уже в `Dockerfile`, они и дают ALSA→pulse шим (`libpulse0` не требуется).
+Требование к хосту одно — активный пользовательский сеанс с PipeWire (сокет
+существует) и UID контейнера 1000 = UID хоста.
 
 ---
 
@@ -277,11 +314,13 @@ redis-cli RPUSH mag:grad:queue '222,184500.80,A,54.6591723,N,020.6527132,E,0.573
 
 Поле `t` — Unix-время (epoch, с). Если оно есть, воркер компенсирует задержку доставки; если нет — время считается по приходу, для батча отсчёты разносятся назад на `1/FS_SENSOR`.
 
+Примеры выше выполняются внутри контейнера Redis — так же, как команды раздела «Управление в поле» (`docker compose exec redis redis-cli …`). С хоста тот же ключ доступен на порту 6380: `redis-cli -p 6380 RPUSH mag:grad:queue …` (на этом хосте 6379 занят dev-стёк).
+
 ### Пример продюсера на хосте (COM-порт)
 
 ```python
 import json, time, redis
-r = redis.Redis(host='127.0.0.1', port=6379)   # порт compose проброшен на loopback
+r = redis.Redis(host='127.0.0.1', port=6380)   # хостовый порт compose (6379 занят dev-стёк; внутри сети compose — redis:6379)
 
 # в цикле чтения порта, для каждой принятой строки:
 c = line.strip().split(',')
@@ -302,7 +341,7 @@ if len(c) >= 13 and c[0] == '222':
 ### Жизненный цикл
 
 ```bash
-cd /home/konstantin/mag-sonifier
+cd "/home/mygis/Документы/mag-sonifier"
 
 docker compose build                       # собрать образ
 docker compose up -d                       # запустить redis + worker
@@ -333,6 +372,8 @@ docker compose exec redis redis-cli RPUSH mag:control stop          # остан
 
 `recalibrate` подтверждается коротким «тук» 330 Гц, по завершении — двойной «бип-бип». Калибровать надо **на ходу по чистому участку**, не стоя.
 
+`stop` завершает только процесс воркера (в логе — строка `остановлено. …`), а политика `restart: unless-stopped` в compose тут же поднимает контейнер заново. Чтобы остановить сервис, нужен `docker compose stop worker`.
+
 То же из Python (обработчик GPIO-кнопки, веб-эндпоинт):
 
 ```python
@@ -350,7 +391,7 @@ docker compose exec redis redis-cli MONITOR                  # смотреть 
 docker compose exec redis redis-cli INFO clients
 ```
 
-Растущий `LLEN` = воркер не успевает; в логе при остановке будет счётчик `пропусков по backlog`.
+Норма `LLEN mag:grad:queue` — 0–2: за один проход воркер берёт первый элемент и сгребает пачкой до 500. Растущий `LLEN` — продюсер шлёт быстрее `FS_SENSOR` либо воркер не успевает; счётчик `пропусков по backlog` при остановке об этом сам по себе не говорит (см. таблицу «Сообщения в логе»).
 
 ### Тест без датчика и без звуковой карты
 
@@ -361,7 +402,7 @@ docker compose run --rm worker sh -c \
 
 # один файл
 docker compose run --rm worker python mag_sonifier.py replay \
-  /logs/20260304_2045.txt -o /out/f2045.wav
+  /logs/20260304_2044.txt -o /out/f2044.wav
 
 # файлы из произвольного каталога
 docker compose run --rm -v "$PWD:/data:ro" worker sh -c \
@@ -378,12 +419,16 @@ docker compose exec worker python mag_sonifier.py feed /logs/20260304_2045.txt -
 docker compose exec worker bash
 ```
 
-Результат `replay` — `out/replay.wav`, 44.1 кГц, 16 бит, моно. В консоли:
+Результат `replay` — `out/replay.wav`, 44.1 кГц, 16 бит, моно. В консоли (прогон по всем пяти логам):
 
 ```
-отсчётов 2994, сетка 2997; sigma фона = 10.4
-порог вкл 42 / выкл 26; x0=10.4, xmax=3000
-2994 отсчётов -> /out/replay.wav (299.7 с), активно 38.2% времени
+02:19:54 2989 отсчётов -> /out/replay.wav (299.9 с), σ=8.2, порог 33, активно 44.6% времени
+```
+
+σ и порог считаются по самому тихому участку ряда: `replay` перебирает все окна по 18 с, начиная с 5-й секунды, и берёт то, у которого разброс фона (MAD) минимален. Это офлайн-аналог полевого приёма «идти по чистому участку» и подать `recalibrate`; в боевом режиме окно по-прежнему задаёт оператор, автоматического выбора нет. Прогон по чистому логу:
+
+```
+02:20:02 593 отсчётов -> /out/f2044.wav (59.9 с), σ=8.3, порог 33, активно 28.7% времени
 ```
 
 ### Запуск без compose (Redis уже на хосте)
@@ -409,18 +454,30 @@ docker rm -f mag-sonifier
 
 ### Короткие команды (Makefile)
 
-| команда | действие |
+Все цели работают с парой `-f docker-compose.yml -f docker-compose.pulse.yml`: в `Makefile` это `COMPOSE_FILES ?= …`, а `DC = docker compose $(COMPOSE_FILES)`, поэтому `make` и запуск вручную дают одинаковый звуковой транспорт. В таблице ниже команды приведены без этого префикса. На хосте с чистым ALSA (без звукового сервера) overlay снимается переопределением — значение обязательно в кавычках, иначе `make` разобьёт его на переменную и цель:
+
+```bash
+make up COMPOSE_FILES="-f docker-compose.yml"
+```
+
+| цель | что выполняет |
 |---|---|
-| `make up` | собрать и запустить |
-| `make down` | остановить и удалить |
+| `make up` | `up -d --build` |
+| `make down` | `down` |
 | `make stop` / `make start` | остановить / запустить воркер |
-| `make restart` | пересоздать воркер (новый `.env`) |
-| `make logs` | логи воркера |
-| `make recal` | перекалибровка |
-| `make mute` / `make unmute` | звук выкл / вкл |
-| `make dev` | список аудиоустройств |
-| `make wav` | логи → `out/replay.wav` |
-| `make feed` | имитация датчика из `logs/20260304_2045.txt` |
+| `make restart` | `up -d --force-recreate worker` — применяет новый `.env` |
+| `make logs` | `logs -f worker` |
+| `make recal` | `RPUSH mag:control recalibrate` |
+| `make mute` / `make unmute` | `RPUSH mag:control mute` / `unmute` |
+| `make dev` | список аудиоустройств контейнера |
+| `make wav` | `replay /logs/20260304_204*.txt -o /out/replay.wav` (звуковая карта не нужна) |
+| `make feed` | `exec worker … feed /logs/20260304_2045.txt` — имитация датчика |
+
+GID группы audio подставляется сам (`AUDIO_GID := $(shell getent group audio | cut -d: -f3)`), правка `.env` для этих целей не нужна.
+
+Как убедиться, что воркер слышен микшеру хоста: после `make restart` у контейнера должны быть `PULSE_SERVER=unix:/run/user/1000/pulse/native` и монтирование `asoundrc.pulse:/etc/asound.conf:ro`, а в `wpctl status` — стрим `ALSA plug-in [python3.12]` с активными портами `output_FL/FR > ALC3204 Analog:playback_*`. Замер 2026-11-30: `make restart` даёт ровно это. Если overlay снять, воркер по-прежнему стартует без ошибки и отыгрывает тон, но в `wpctl status` стрима нет — звук идёт мимо микшера, поэтому ориентироваться надо на `wpctl status`, а не на отсутствие ошибок в логе.
+
+Цели, которым транспорт звука не нужен: `make wav`, `make logs`, `make recal` / `make mute` / `make unmute`, `make down`.
 
 ---
 
@@ -444,13 +501,15 @@ docker rm -f mag-sonifier
 
 | сообщение | значение |
 |---|---|
-| `калибровка фона N с` | идёт замер, звук приглушён; идите по чистому участку |
-| `σ=… порог вкл … / выкл …` | калибровка завершена, прозвучал двойной бип |
-| `[КОМАНДА] Старт перекалибровки` | принят `recalibrate` |
+| `воркер запущен: mag:grad:queue -> 44100 Гц, F0=400.0 Гц, ФНЧ 1.0 Гц` | аудиопоток открыт, воркер слушает очередь |
+| `калибровка фона 18.0 с — идите по чистому участку` | старт воркера и принявший `recalibrate`: звук приглушён, идёт замер фона. Окно (прогрев `WARMUP` 5 с + замер 18 с) отсчитывается от **первого принятого отсчёта**, поэтому простой без данных его не «съедает». Бип 330 Гц подтверждает только `recalibrate`, при старте воркера строка есть, а бипа нет |
+| `σ=13.8  порог вкл 55 / выкл 35` | калибровка завершена, прозвучал двойной «бип-бип»; появляется через 23 с после первых отсчётов. `σ` упирается в `SIGMA_MIN`/`SIGMA_MAX` — если видно ровно 3.0 или 300.0, фона не хватило |
 | `MUTE` / `UNMUTE` | звук выключен / включён |
-| `НЕТ ДАННЫХ от датчика` | нет отсчётов > `STALE_AFTER`; каждые 3 с тихий сигнал 220 Гц |
+| `НЕТ ДАННЫХ от датчика` | отсчётов нет дольше `STALE_AFTER`; в звуке — тихий сигнал 220 Гц, не чаще раза в 3 с. Пока за всё время не пришёл ни один отсчёт, индикатор молчит |
 | `жду Redis: …` | Redis недоступен, повтор каждые 2 с |
-| `остановлено. пропусков по backlog: N, xrun: M` | итог при остановке: **N > 0** — не успевали, увеличьте `MAX_LAG` или разгрузите CPU; **M > 0** — андерраны аудио, увеличьте `BLOCK` до 1024 |
+| `остановлено. пропусков по backlog: 5, xrun: 0` | итог при остановке. **`xrun > 0`** — андерраны аудио, увеличьте `BLOCK` до 1024. **`пропусков по backlog > 0`** — не обязательно «не успевали»: воркер сдвигает расписание, когда отставание последних отсчётов превышает `MAX_LAG`, а при продюсере без поля `t` (режим `feed`) этим джиттером объясняются и единицы при пустой очереди и `xrun: 0`. Про реальную перегрузку говорит растущий `LLEN mag:grad:queue` |
+
+Строк вида `[КОМАНДА] …` в логе нет: `mute`/`unmute` логируются как `MUTE`/`UNMUTE`, `recalibrate` — строкой про калибровку фона, `stop` — строкой `остановлено. …`.
 
 ---
 
@@ -459,7 +518,7 @@ docker rm -f mag-sonifier
 | симптом | причина / решение |
 |---|---|
 | Нет звука, в логе `Device unavailable` / `Permission denied` | Неверный `AUDIO_GID`. Проверьте `getent group audio`, поправьте `.env`, `docker compose up -d --force-recreate worker` |
-| Звук есть на хосте, в контейнере нет | Хост держит PipeWire/Pulse → подключайте через `docker-compose.pulse.yml` |
+| Звук есть на хосте, в контейнере нет | Хост держит PipeWire/Pulse → запускать с парой `-f docker-compose.yml -f docker-compose.pulse.yml` (см. «Звук на хосте с PipeWire / PulseAudio») |
 | Тон постоянно на максимуме | Слишком мал `XMAX` или занижен порог. Поднимите `XMAX`, `TH_ON_SIGMA` |
 | Прибор пищит от походки | Порог снят стоя. `make recal` **на ходу**; при необходимости `SIGMA_MIN=20` |
 | Замолкает, когда стою над целью | Проверьте, что не включён ФВЧ (в этом проекте его нет) и что нет `mute`; при `MUTE` в логе будет `MUTE` |
@@ -467,7 +526,8 @@ docker rm -f mag-sonifier
 | Растёт `LLEN mag:grad:queue` | Воркер не успевает или продюсер шлёт быстрее 10 Гц. Проверьте `FS_SENSOR`, счётчик backlog |
 | Звук отстаёт от GPS на секунды | Продюсер шлёт без поля `t` large-батчами. Перейдите на `{"t":…}` и батч ≤ 2 отсчётов |
 | `docker compose build` падает на numpy/scipy (armv7) | 32-битный Raspberry Pi: нет wheels. Используйте 64-битную ОС (arm64) либо системные `python3-numpy python3-scipy` через apt |
-| `redis-cli` на хосте не подключается | Порт проброшен на `127.0.0.1:6379`; если занят — смените маппинг в compose |
+| `redis-cli` на хосте не подключается | Redis из compose опубликован на `127.0.0.1:6380` (6379 на хосте занят dev-стёк) → `redis-cli -p 6380 …` либо `docker compose exec redis redis-cli …`; свой маппинг меняется в `docker-compose.yml` |
+| После `RPUSH mag:control stop` воркер снова работает | `restart: unless-stopped` поднимает контейнер сразу после строки `остановлено. …`. Для остановки сервиса — `docker compose stop worker` |
 
 ---
 
