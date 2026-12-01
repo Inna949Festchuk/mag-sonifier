@@ -89,7 +89,7 @@ docker compose run --rm worker sh -c 'python mag_sonifier.py replay /logs/*.txt 
 docker compose exec redis redis-cli RPUSH mag:control recalibrate|mute|unmute|stop
 ```
 
-С хоста тот же ключ доступен на порту **6380** (`redis-cli -p 6380 …`): в compose проброшен `127.0.0.1:6380:6379`, потому что 6379 на этом хосте занят другим dev-стеком. Команда `stop` завершает только процесс воркера — политика `restart: unless-stopped` сразу поднимает контейнер заново, поэтому для остановки сервиса нужен `docker compose stop worker`.
+На этом хосте **`redis-cli` не установлен** (проверено 2026-12-01: `command -v redis-cli` пусто), поэтому все команды управления — только внутри контейнера: `docker compose exec redis redis-cli …`; в `Makefile` цели `recal` / `mute` / `unmute` уже построены именно так. Маппинг `127.0.0.1:6380:6379` в compose нужен внешнему продюсеру данных (6379 на этом хосте занят другим dev-стеком), а хостовый `redis-cli -p 6380 …` заработает лишь после установки `redis-tools` — обещать его в инструкциях нельзя. Команда `stop` завершает только процесс воркера — политика `restart: unless-stopped` сразу поднимает контейнер заново, поэтому для остановки сервиса нужен `docker compose stop worker`.
 
 ## Формат входных данных
 

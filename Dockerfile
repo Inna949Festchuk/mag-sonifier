@@ -47,6 +47,7 @@ ENV REDIS_HOST=redis \
     XMAX=3000 \
     BASE_S=60 \
     CAL_SECONDS=18 \
+    CAL_MIN_COVER=0.5 \
     PLAY_LATENCY=0.20 \
     MAX_LAG=0.40 \
     TZ=UTC

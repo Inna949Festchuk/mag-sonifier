@@ -34,6 +34,7 @@ XMAX = E("XMAX", "3000", float)   # верх лог-шкалы
 BASE_S = E("BASE_S", "60", float)   # окно снятия нуля датчиков
 WARM_S = E("WARMUP", "5", float)
 CAL_S = E("CAL_SECONDS", "18", float)   # калибровка НА ХОДУ
+CAL_COVER = E("CAL_MIN_COVER", "0.5", float)   # мин. доля отсчётов окна
 LAT = E("PLAY_LATENCY", "0.20", float)
 MAXLAG = E("MAX_LAG", "0.40", float)
 STALE = E("STALE_AFTER", "0.6", float)
@@ -43,6 +44,12 @@ SIG_MIN = E("SIGMA_MIN", "3", float)
 SIG_MAX = E("SIGMA_MAX", "300", float)
 DATA_Q = E("DATA_QUEUE", "mag:grad:queue")
 CTRL_Q = E("CONTROL_QUEUE", "mag:control")
+
+# Минимум отсчётов, при котором σ считается достоверным: доля CAL_COVER
+# от окна CAL_S (при 10 Гц и 18 с это 90 из 180). Снимать σ по нескольким
+# случайным точкам нельзя — порог получается лотереей и прибор либо
+# глохнет над целью, либо пищит от походки.
+CAL_MIN_N = max(21, int(round(CAL_S * FS * CAL_COVER)))
 
 SOS = butter(2, LP_HZ / (FS / 2), btype="low", output="sos")
 AA = 1 - math.exp(-1 / (FSA * 0.02))   # attack 20 мс
@@ -91,16 +98,20 @@ class Control:
         # иначе простой без данных «просрочивает» окно и σ считается по
         # первым ~2 с ряда
         self.calibrating, self.cal, self.t_start = True, [], None
+        self.cal_warned = False
         self.muted, self.last_arrival = False, 0.0
         self.beep, self.beep_pos = None, 0
 
     def start_cal(self, sound=True):
         """Перекалибровка фона. Окно замера (WARM_S + CAL_S) отсчитывается от
         первого принятого после этой команды отсчёта, поэтому пауза в подаче
-        данных его не «съедает». sound=False — без подтверждающего бипа
+        данных его не «съедает». Если к концу окна набрано меньше CAL_MIN_N
+        отсчётов, σ не принимается: калибровка продолжается, а в лог один раз
+        пишется предупреждение. sound=False — без подтверждающего бипа
         (стартовая калибровка воркера), строка в лог пишется всегда."""
         with self.lock:
             self.calibrating, self.cal = True, []
+            self.cal_warned = False
             self.t_start = None
             self.gate = False
             if sound:
@@ -121,17 +132,30 @@ class Control:
                 el = now - self.t_start
                 if el > WARM_S and not alarm:
                     self.cal.append(xl)
-                if el > WARM_S + CAL_S and len(self.cal) > 20:
-                    c = np.asarray(self.cal)
-                    s = 1.4826 * np.median(np.abs(c - np.median(c)))
-                    self.sigma = float(np.clip(s, SIG_MIN, SIG_MAX))
-                    self.x0 = self.sigma
-                    self.th_on, self.th_off = (K_ON * self.sigma,
-                                               K_OFF * self.sigma)
-                    self.calibrating = False
-                    self.beep, self.beep_pos = chime(), 0
-                    log(f"σ={self.sigma:.1f}  порог вкл {self.th_on:.0f} / "
-                        f"выкл {self.th_off:.0f}")
+                if el > WARM_S + CAL_S:
+                    n_cal = len(self.cal)
+                    if n_cal < CAL_MIN_N:
+                        # Данных за окно пришло мало (продюсер молчит либо
+                        # шлёт рывками): σ по нескольким точкам — лотерея,
+                        # поэтому окно не закрываем, предупреждаем один раз
+                        # и продолжаем копить отсчёты.
+                        if not self.cal_warned:
+                            self.cal_warned = True
+                            log(f"мало отсчётов за окно: {n_cal} из "
+                                f"{CAL_MIN_N} — калибровка продолжается, "
+                                "проверьте подачу данных")
+                    else:
+                        c = np.asarray(self.cal)
+                        s = 1.4826 * np.median(np.abs(c - np.median(c)))
+                        self.sigma = float(np.clip(s, SIG_MIN, SIG_MAX))
+                        self.x0 = self.sigma
+                        self.th_on, self.th_off = (K_ON * self.sigma,
+                                                   K_OFF * self.sigma)
+                        self.calibrating = False
+                        self.beep, self.beep_pos = chime(), 0
+                        log(f"σ={self.sigma:.1f} по {n_cal} отсчётам, "
+                            f"порог вкл {self.th_on:.0f} / "
+                            f"выкл {self.th_off:.0f}")
                 self.pts.append((t, 0.0, 0.0))
                 return
             a = abs(xl)
@@ -307,7 +331,8 @@ def calib_mask(tg, xl, al):
     Первые WARM_S секунд ряда исключаем: на границе ряда и медианный
     фильтр снятия нуля, и ФНЧ дают переходный характер, который выглядит
     как тихий участок. Отсчёты с alarm в оценке не участвуют, окно требует
-    больше 20 отсчётов — как guard в Control.push.
+    больше 20 отсчётов; покрытие окна (CAL_MIN_N в бою) здесь не проверяется
+    — сетка `grid` всегда плотная, FS_SENSOR Гц.
 
     tg — метки времени сетки (нужны только в запасном варианте).
     """
