@@ -8,12 +8,19 @@ export AUDIO_GID := $(shell getent group audio | cut -d: -f3)
 COMPOSE_FILES ?= -f docker-compose.yml -f docker-compose.pulse.yml
 DC = docker compose $(COMPOSE_FILES)
 
+# Все цели — команды, а не файлы. Без этого каталог logs/ перекрывает цель
+# logs: make видит существующий каталог и молча делает «ничего не требует обновления».
+.PHONY: up down stop start restart logs recal mute unmute dev wav feed
+
 up:      ; $(DC) up -d --build
 down:    ; $(DC) down
 stop:    ; $(DC) stop worker
 start:   ; $(DC) start worker
 restart: ; $(DC) up -d --force-recreate worker
-logs:    ; $(DC) logs -f worker
+# Ctrl+C из просмотра логов — штатный выход: `compose logs` завершается с 130
+# (128 + SIGINT), и make показал бы «Ошибка 130» как сбой цели. Прерывание
+# этим кодом гасится, остальные коды возврата ошибкой цели остаются.
+logs:    ; $(DC) logs -f worker || [ $$? -eq 130 ]
 recal:   ; $(DC) exec redis redis-cli RPUSH mag:control recalibrate
 mute:    ; $(DC) exec redis redis-cli RPUSH mag:control mute
 unmute:  ; $(DC) exec redis redis-cli RPUSH mag:control unmute

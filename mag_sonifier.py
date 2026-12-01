@@ -47,6 +47,7 @@ CTRL_Q = E("CONTROL_QUEUE", "mag:control")
 SOS = butter(2, LP_HZ / (FS / 2), btype="low", output="sos")
 AA = 1 - math.exp(-1 / (FSA * 0.02))   # attack 20 мс
 AR = 1 - math.exp(-1 / (FSA * 0.25))   # release 250 мс
+AM = 1 - math.exp(-BLOCK / (FSA * 0.02))   # рампа MUTE/UNMUTE: 20 мс за блок
 
 
 def log(*a):
@@ -153,6 +154,7 @@ class Render:
         self.skips = 0
         self.underruns = 0
         self.last_stale = 0.0
+        self.mg = 1.0   # mute-гейт выхода: 1.0 = звук, 0.0 = тишина
 
     def __call__(self, outdata, frames, tinfo, status):
         if status:
@@ -178,7 +180,8 @@ class Render:
                 g = np.zeros(frames)
             stale = ((time.monotonic() - c.last_arrival) > STALE
                      if c.last_arrival else False)
-            if c.muted or c.calibrating or stale:
+            muted = c.muted
+            if muted or c.calibrating or stale:
                 g = np.zeros(frames)
             bp = c.beep
             bpos = c.beep_pos
@@ -212,6 +215,16 @@ class Render:
                 c.beep_pos += k
                 if c.beep_pos >= len(c.beep):
                     c.beep = None
+
+        # MUTE обнуляет весь выход, а не только гейт: при gate=0 на выходе
+        # всё равно остаётся несущая 0.04 (-28 дБFS), частота которой следует
+        # за s, поэтому цель слышалась и в mute. Рампа mg — экспонента с
+        # постоянной 20 мс за блок (AM) и линейным переходом внутри блока,
+        # чтобы не было щелчка на границе блока при BLOCK=512.
+        mg0 = self.mg
+        tgt = 0.0 if muted else 1.0
+        self.mg = tgt + (mg0 - tgt) * (1.0 - AM)
+        y *= mg0 + (self.mg - mg0) * (np.arange(1, frames + 1) / frames)
 
         outdata[:, 0] = np.clip(y, -1, 1).astype(np.float32)
         self.n += frames
